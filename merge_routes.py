@@ -59,6 +59,62 @@ def merge_routes(files):
     return merged, per_file_counts
 
 
+def read_exclusions(filepath, nameserver=None):
+    exclusions = set()
+    domains = set()
+    with open(filepath, encoding='utf-8-sig') as source:
+        for line_number, raw in enumerate(source, 1):
+            fields = raw.partition('#')[0].split()
+            if not fields:
+                continue
+            if len(fields) == 2 and fields[0] == 'domain':
+                domains.add(fields[1])
+                continue
+            try:
+                if len(fields) != 1:
+                    raise ValueError()
+                exclusions.add(ipaddress.ip_network(fields[0]))
+            except ValueError as error:
+                raise ValueError(f'{filepath}:{line_number}: ожидается CIDR или domain <имя>') from error
+
+    if not exclusions and not domains:
+        raise ValueError(f'В файле {filepath} нет исключений')
+    if domains:
+        from dns.exception import DNSException
+        from dns.resolver import Resolver
+
+        resolver = Resolver(configure=nameserver is None)
+        if nameserver:
+            resolver.nameservers = [nameserver]
+        for domain in sorted(domains):
+            try:
+                answers = resolver.resolve(domain, 'A', search=False, lifetime=5)
+                exclusions.update(ipaddress.IPv4Network(answer.address) for answer in answers)
+            except DNSException as error:
+                raise ValueError(f'Не удалось получить IPv4 для исключения {domain}: {error}') from error
+    return exclusions
+
+
+def subtract_exclusions(routes, exclusions):
+    result = []
+    for network, metadata in routes:
+        remaining = [network]
+        for excluded in exclusions:
+            if network.version != excluded.version or not network.overlaps(excluded):
+                continue
+            next_remaining = []
+            for subnet in remaining:
+                if not subnet.overlaps(excluded):
+                    next_remaining.append(subnet)
+                elif not subnet.subnet_of(excluded):
+                    next_remaining.extend(subnet.address_exclude(excluded))
+            remaining = next_remaining
+        result.extend((subnet, metadata) for subnet in sorted(remaining))
+    if any(network.overlaps(excluded) for network, _ in result for excluded in exclusions):
+        raise ValueError('Итоговые маршруты пересекаются с исключениями')
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Объединяет файлы маршрутов Keenetic, убирает дубли и объединяет подсети без лишних адресов.'
@@ -66,10 +122,18 @@ def main():
     parser.add_argument('files', nargs='+', help='Входные файлы маршрутов')
     parser.add_argument('-o', '--output', default='merged-routes.txt',
                         help='Выходной файл (по умолчанию: merged-routes.txt)')
+    parser.add_argument('--exclude-file', help='Файл исключений: CIDR или domain <имя> на строку')
+    parser.add_argument('--exclude-dns', help='DNS-сервер для доменных исключений')
     args = parser.parse_args()
 
     try:
         routes, per_file_counts = merge_routes(args.files)
+        merged_count = len(routes)
+        if args.exclude_file:
+            exclusions = read_exclusions(args.exclude_file, args.exclude_dns)
+            routes = subtract_exclusions(routes, exclusions)
+            if not routes:
+                raise ValueError('После вычитания исключений не осталось маршрутов')
     except (OSError, ValueError) as e:
         parser.exit(1, f"Ошибка объединения: {e}\n")
 
@@ -84,9 +148,10 @@ def main():
             parts = ['ip route', str(net), iface, auto, comment]
             f.write(' '.join(p for p in parts if p) + '\n')
 
-    total_after = len(routes)
-    print(f"Результат: {total_after} записей → {args.output}")
-    print(f"Удалено: {total_before - total_after} записей (дубли, покрытые и смежные подсети)")
+    print(f"Результат: {len(routes)} записей → {args.output}")
+    print(f"Удалено при объединении: {total_before - merged_count} записей")
+    if args.exclude_file:
+        print(f"Записей после вычитания исключений: {merged_count} → {len(routes)}")
 
 
 if __name__ == '__main__':

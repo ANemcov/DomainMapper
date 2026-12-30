@@ -1,0 +1,3 @@
+ip route 1.1.1.1/32 Wireguard1 auto !Cloudflare DNS
+ip route 8.8.8.8/32 Wireguard1 auto !Google DNS
+ip route 84.201.136.124/32 Wireguard1 auto !Homebridge GOn

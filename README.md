@@ -243,11 +243,11 @@ curl -L -s "https://raw.githubusercontent.com/Ground-Zerro/DomainMapper/refs/hea
 
 Цепочка задана параметрами `run` в конфигурациях:
 
-1. `keen-config.ini`: общий набор сервисов, результат `domain-ip-resolve.txt`.
+1. `keen-config.ini`: общий набор сервисов, включая TikTok, результат `domain-ip-resolve.txt`.
 2. `keen-custom.ini`: пользовательские домены, результат `domain-ip-custom.txt`.
 3. `keen-youtube.ini`: YouTube, результат `domain-ip-youtube.txt`.
 4. `keen-openai.ini`: OpenAI и ChatGPT, результат `domain-ip-openai.txt`.
-5. `merge_routes.py`: объединение четырёх результатов в `merged-routes.txt`.
+5. `merge_routes.py`: объединение четырёх результатов и фиксированных маршрутов из `keen-fixed-routes.cli` в `merged-routes.txt`.
 
 `config.ini` дублирует первый профиль, поэтому `.venv/bin/python main.py`
 запускает ту же цепочку. `config-old.ini` является старой конфигурацией и в неё не входит.
@@ -257,9 +257,10 @@ curl -L -s "https://raw.githubusercontent.com/Ground-Zerro/DomainMapper/refs/hea
 Отдельные ошибки DNS для доменов сервисов не останавливают генерацию, смотрите статистику каждого этапа.
 Одновременно выполняется не более 40 DNS-запросов суммарно по всем сервисам и серверам.
 
-Итог содержит один набор команд Keenetic через `Wireguard1`. Профиль YouTube
-агрегирует адреса до `/16`, остальные профили до `/24`. Затем объединяются
-полностью покрытые смежные сети. Из результата вычитаются записи
+Итог содержит один набор команд Keenetic через `Wireguard1`. Все четыре профиля
+агрегируют адреса до `/16`. В `keen-fixed-routes.cli` указываются готовые команды Keenetic
+с нужной маской. Они поступают сразу на этап слияния, где удаляются дубликаты и
+объединяются полностью покрытые смежные сети. Из результата вычитаются записи
 `keen-exclusions.conf`, включая IPv4-адреса указанных доменов, полученные через
 DNS роутера `192.168.33.1`. Если запрос для доменного исключения завершится
 ошибкой, прежний `merged-routes.txt` сохранится. Итоговый набор команд
